@@ -2685,6 +2685,9 @@
             if (n) slot.nombre = n;
         }
 
+        // ⚡ Modo automático: lo abre escondido el botón "⚡ Todo" de Tienda Nube (?auto=1#tn=…).
+        // Carga el pedido, lo guarda con número, imprime el ticket en la oficina y avisa al botón.
+        var _AUTO_TN = /[?&]auto=1(?:&|$)/.test(location.search);
         function initSlots() {
             try { _slots = JSON.parse(localStorage.getItem('mikra_slots') || '[]'); } catch(e) { _slots = []; }
 
@@ -2703,6 +2706,7 @@
             const savedId = localStorage.getItem('mikra_activeSlot');
             _activeSlotId = (_slots.find(s => s.id === savedId) ? savedId : _slots[0].id);
 
+            if (_AUTO_TN) { _slots = [makeSlot('Tienda Nube')]; _activeSlotId = _slots[0].id; }
             _applySlot(_activeSlotId);
         }
 
@@ -2719,6 +2723,7 @@
         }
 
         function saveSlots() {
+            if (_AUTO_TN) return;   // modo automático (botón ⚡ Todo de Tienda Nube): todo en memoria
             try {
                 localStorage.setItem('mikra_slots', JSON.stringify(_slots));
                 localStorage.setItem('mikra_activeSlot', _activeSlotId);
@@ -8372,7 +8377,7 @@
                 customerName = (parts[5] || '').trim();
             }
 
-            if (!lines.length) { toast('⚠️ No se encontraron códigos en el portapapeles', 'warning'); return; }
+            if (!lines.length) { if (_AUTO_TN) _autoAviso('error', 'El pedido no tiene artículos con SKU'); toast('⚠️ No se encontraron códigos en el portapapeles', 'warning'); return; }
 
             const loadAndPrint = () => {
                 state.cart = [];
@@ -8419,10 +8424,11 @@
                     toast('✓ ' + found + ' productos cargados', 'success');
                 }
 
+                if (_AUTO_TN) { setTimeout(() => _autoTicketTN(notFound), 400); return; }
                 setTimeout(() => downloadTicketDirectPrint(), 400);
             };
 
-            if (state.cart.length > 0) {
+            if (state.cart.length > 0 && !_AUTO_TN) {
                 showModal('⚠️', 'Carrito con productos', 'Hay ' + state.cart.length + ' productos. Se va a vaciar antes de cargar el pedido de Tienda Nube. ¿Continuar?', 'Sí, continuar', loadAndPrint);
             } else {
                 loadAndPrint();
@@ -8690,6 +8696,44 @@
                     cb();
                 }
             }, 150);
+        }
+        // Avisa el estado al botón de Tienda Nube (el userscript lo lee desde esta pestaña) y lo muestra grande acá.
+        function _autoAviso(estado, msg, extra) {
+            const id = (location.search.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1] || '';
+            try { window.postMessage({ mikraAuto: Object.assign({ id, paso: 'ticket', estado, msg }, extra || {}) }, '*'); } catch (e) {}
+            document.title = (estado === 'ok' ? '✅ ' : estado === 'error' ? '⚠️ ' : '⏳ ') + msg;
+            let b = document.getElementById('autoTnBox');
+            if (!b) {
+                b = document.createElement('div'); b.id = 'autoTnBox';
+                b.style.cssText = 'position:fixed;inset:0;z-index:2147483000;background:rgba(10,14,24,.94);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;font:700 22px system-ui,sans-serif';
+                document.body.appendChild(b);
+            }
+            b.innerHTML = '<div style="font-size:15px;opacity:.7">⚡ Pedido de Tienda Nube (automático)</div><div>' + _escHtml(msg) + '</div>' +
+                (estado === 'error' ? '<div style="font-size:14px;opacity:.75;font-weight:600">Podés cerrar esta pestaña cuando lo veas.</div>' : '');
+        }
+        async function _autoTicketTN(notFound) {
+            try {
+                if (!state.cart.length) { _autoAviso('error', 'Ningún SKU del pedido está en el catálogo: ' + (notFound || []).join(', ')); return; }
+                if (!validateForm()) { _autoAviso('error', 'Faltan datos en el pedido (abrilo en Pedidos)'); return; }
+                _autoAviso('trabajando', 'Guardando e imprimiendo el ticket…');
+                _printDonde = 'oficina'; _printKind = 'preparado'; _ticketCtx = null;
+                const num = await savePedidoCloud(true);
+                const html = downloadTicketPreparados('html');
+                if (!html) { _autoAviso('error', 'No se pudo armar el ticket'); return; }
+                const title = (num ? '#' + num + ' ' : '') + $('clientName').value.trim();
+                const res = await _printApi('/job', { html, title, target: 'oficina' });
+                const falta = notFound && notFound.length ? ' · ⚠️ sin catálogo: ' + notFound.join(', ') : '';
+                if (!res.agentOnline) { _autoAviso('error', 'Ticket en cola: la PC de la oficina está desconectada' + falta, { num }); return; }
+                for (let i = 0; i < 25; i++) {
+                    await new Promise(r => setTimeout(r, 2000));
+                    try {
+                        const j = await (await fetch(PRINT_URL + '/job?id=' + res.id, { headers: { 'X-Key': PRINT_KEY }, cache: 'no-store' })).json();
+                        if (j.status === 'printed') { _autoAviso(falta ? 'error' : 'ok', 'Ticket impreso' + (num ? ' (pedido #' + num + ')' : '') + falta, { num }); return; }
+                        if (j.status === 'offline' || j.status === 'error') { _autoAviso('error', 'La impresora de la oficina no imprimió el ticket' + (j.error ? ': ' + j.error : ''), { num }); return; }
+                    } catch (e) {}
+                }
+                _autoAviso('error', 'El ticket se mandó pero la oficina no confirmó la impresión', { num });
+            } catch (e) { _autoAviso('error', 'Error con el ticket: ' + (e && e.message || e)); }
         }
         function checkTnHash() {
             const m = location.hash.match(/tn=([^&]+)/);

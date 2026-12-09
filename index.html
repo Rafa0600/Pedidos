@@ -8371,6 +8371,7 @@
             if (lines[0] && /^PEDIDO\t/i.test(lines[0])) {
                 const parts = lines.shift().split('\t');
                 orderNumber = (parts[1] || '').trim();
+                if (_AUTO_TN) _autoTnNum = orderNumber.replace(/[^0-9]/g, '');
                 shippingLabel = (parts[2] || '').trim();
                 paymentStatus = (parts[3] || 'abonado').trim() || 'abonado';
                 paymentTotal = (parts[4] || '').trim();
@@ -8701,10 +8702,10 @@
         function _autoAviso(estado, msg, extra) {
             const id = (location.search.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1] || '';
             try { window.postMessage({ mikraAuto: Object.assign({ id, paso: 'ticket', estado, msg }, extra || {}) }, '*'); } catch (e) {}
-            const tnNum = (location.search.match(/[?&]num=([0-9]+)/) || [])[1];
-            if (tnNum && (estado !== 'trabajando' || (extra && extra.num)))   // blindaje: queda anotado qué se hizo
+            const tnNum = (location.search.match(/[?&]num=([0-9]+)/) || [])[1] || _autoTnNum;
+            if (tnNum && estado !== 'ya' && (estado !== 'trabajando' || (extra && extra.num)))   // blindaje: queda anotado qué se hizo
                 _printApi('/tn/estado', { num: tnNum, paso: 'ticket', estado, msg, pedido: extra && extra.num }).catch(() => {});
-            document.title = (estado === 'ok' ? '✅ ' : estado === 'error' ? '⚠️ ' : '⏳ ') + msg;
+            document.title = (estado === 'ok' ? '✅ ' : estado === 'error' ? '⚠️ ' : estado === 'ya' ? '' : '⏳ ') + msg;
             let b = document.getElementById('autoTnBox');
             if (!b) {
                 b = document.createElement('div'); b.id = 'autoTnBox';
@@ -8714,10 +8715,22 @@
             b.innerHTML = '<div style="font-size:15px;opacity:.7">⚡ Pedido de Tienda Nube (automático)</div><div>' + _escHtml(msg) + '</div>' +
                 (estado === 'error' ? '<div style="font-size:14px;opacity:.75;font-weight:600">Podés cerrar esta pestaña cuando lo veas.</div>' : '');
         }
+        var _autoTnNum = '';   // nº de pedido de Tienda Nube (sale del encabezado PEDIDO)
         async function _autoTicketTN(notFound) {
             try {
                 if (!state.cart.length) { _autoAviso('error', 'Ningún SKU del pedido está en el catálogo: ' + (notFound || []).join(', ')); return; }
                 if (!validateForm()) { _autoAviso('error', 'Faltan datos en el pedido (abrilo en Pedidos)'); return; }
+                // Blindaje propio (aunque la abra un botón viejo): si la nube dice que el ticket ya salió, no se repite
+                if (_autoTnNum) {
+                    try {
+                        const r = await fetch(PRINT_URL + '/tn/estado?num=' + _autoTnNum, { headers: { 'X-Key': PRINT_KEY }, cache: 'no-store' });
+                        const rec = r.ok ? await r.json() : {};
+                        if (rec.ticket && rec.ticket.estado === 'ok') {
+                            _autoAviso('ya', '🚫 El ticket del pedido ' + _autoTnNum + ' YA se imprimió' + (rec.ticket.pedido ? ' (pedido #' + rec.ticket.pedido + ')' : '') + '. No se repite.');
+                            return;
+                        }
+                    } catch (e) {}
+                }
                 _autoAviso('trabajando', 'Guardando e imprimiendo el ticket…');
                 _printDonde = 'oficina'; _printKind = 'preparado'; _ticketCtx = null;
                 const pedPrevio = parseInt((location.search.match(/[?&]ped=([0-9]+)/) || [])[1], 10);

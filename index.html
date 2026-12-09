@@ -8701,6 +8701,9 @@
         function _autoAviso(estado, msg, extra) {
             const id = (location.search.match(/[?&]id=([A-Za-z0-9_-]+)/) || [])[1] || '';
             try { window.postMessage({ mikraAuto: Object.assign({ id, paso: 'ticket', estado, msg }, extra || {}) }, '*'); } catch (e) {}
+            const tnNum = (location.search.match(/[?&]num=([0-9]+)/) || [])[1];
+            if (tnNum && (estado !== 'trabajando' || (extra && extra.num)))   // blindaje: queda anotado qué se hizo
+                _printApi('/tn/estado', { num: tnNum, paso: 'ticket', estado, msg, pedido: extra && extra.num }).catch(() => {});
             document.title = (estado === 'ok' ? '✅ ' : estado === 'error' ? '⚠️ ' : '⏳ ') + msg;
             let b = document.getElementById('autoTnBox');
             if (!b) {
@@ -8717,7 +8720,10 @@
                 if (!validateForm()) { _autoAviso('error', 'Faltan datos en el pedido (abrilo en Pedidos)'); return; }
                 _autoAviso('trabajando', 'Guardando e imprimiendo el ticket…');
                 _printDonde = 'oficina'; _printKind = 'preparado'; _ticketCtx = null;
+                const pedPrevio = parseInt((location.search.match(/[?&]ped=([0-9]+)/) || [])[1], 10);
+                if (pedPrevio) { const sl = _activeSlot(); if (sl) { sl.num = pedPrevio; sl.numNombre = getSlotNameFromForm(); } }
                 const num = await savePedidoCloud(true);
+                if (num) _autoAviso('trabajando', 'Pedido #' + num + ' guardado · imprimiendo el ticket…', { num });
                 const html = downloadTicketPreparados('html');
                 if (!html) { _autoAviso('error', 'No se pudo armar el ticket'); return; }
                 const title = (num ? '#' + num + ' ' : '') + $('clientName').value.trim();
@@ -8728,7 +8734,7 @@
                     await new Promise(r => setTimeout(r, 2000));
                     try {
                         const j = await (await fetch(PRINT_URL + '/job?id=' + res.id, { headers: { 'X-Key': PRINT_KEY }, cache: 'no-store' })).json();
-                        if (j.status === 'printed') { _autoAviso(falta ? 'error' : 'ok', 'Ticket impreso' + (num ? ' (pedido #' + num + ')' : '') + falta, { num }); return; }
+                        if (j.status === 'printed') { _autoAviso('ok', 'Ticket impreso' + (num ? ' (pedido #' + num + ')' : '') + falta, { num }); return; }
                         if (j.status === 'offline' || j.status === 'error') { _autoAviso('error', 'La impresora de la oficina no imprimió el ticket' + (j.error ? ': ' + j.error : ''), { num }); return; }
                     } catch (e) {}
                 }

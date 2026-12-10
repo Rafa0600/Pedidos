@@ -432,10 +432,10 @@
         .cp-multi-bar button { padding: 11px 16px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-input); color: var(--text); font-weight: 800; font-size: 0.9em; cursor: pointer; }
         .cp-multi-bar .cp-apply { background: var(--primary); border-color: var(--primary); color: #fff; }
         .color-photo-card .cp-name {
-            padding: 6px 4px 2px; font-size: 0.72em; font-weight: 700; color: var(--text);
+            padding: 6px 4px 2px; font-size: calc(0.72em * var(--cpf, 1)); font-weight: 700; color: var(--text);
         }
         .color-photo-card .cp-stock {
-            padding: 0 4px 6px; font-size: 0.62em; color: var(--text-secondary);
+            padding: 0 4px 6px; font-size: calc(0.62em * var(--cpf, 1)); color: var(--text-secondary);
         }
         .color-photo-card.zero-stock .cp-stock { color: var(--danger); font-weight: 800; }
         
@@ -4061,10 +4061,35 @@
             $('colorPhotoGrid').innerHTML = html;
             const n = _cpMulti ? _cpMulti.size : 0;
             $('cpMultiBar').classList.toggle('show', !!_cpMulti && !_ctrl);
+            _cpAjustar();
             $('cpMultiTxt').textContent = n === 1 ? '1 color' : n + ' colores';
             $('cpApplyBtn').textContent = 'Aplicar' + (n ? ' (' + n + ')' : '');
             $('cpHint').textContent = _ctrl ? '🧾 Tocá un color para marcarlo entero · mantené apretado para filtrar' : _cpMulti ? 'Tocá para sumar o sacar colores' : 'Mantené apretado un color para elegir varios';
         }
+        // En la compu (pantalla ancha): fotos lo más grandes posible para que TODOS los colores entren
+        // en la pantalla sin bajar. En el celular queda como siempre.
+        function _cpAjustar() {
+            const g = $('colorPhotoGrid'), n = g.children.length;
+            g.style.gridTemplateColumns = ''; g.style.justifyContent = ''; g.style.gap = ''; g.style.removeProperty('--cpf');
+            if (window.innerWidth < 768 || !n) return;
+            const head = (document.querySelector('.color-photo-header') || {}).offsetHeight || 60;
+            const bar = $('cpMultiBar').classList.contains('show') ? 64 : 0;
+            const W = window.innerWidth - 16 - 4, H = window.innerHeight - head - bar - 16 - 4;
+            const gap = 8, TXT = 60;   // alto del nombre + stock abajo de la foto
+            let best = 0, bc = 0;
+            for (let c = 1; c <= n; c++) {
+                const rows = Math.ceil(n / c);
+                const porAncho = (W - gap * (c - 1)) / c;
+                const porAlto = ((H - gap * (rows - 1)) / rows - TXT) * 3 / 4;   // fotos 3:4
+                const w = Math.min(porAncho, porAlto, 340);
+                if (w > best + 0.5) { best = w; bc = c; }
+            }
+            if (best < 120) return;   // demasiados colores: grilla normal con scroll
+            g.style.gridTemplateColumns = 'repeat(' + bc + ', ' + Math.floor(best) + 'px)';
+            g.style.justifyContent = 'center'; g.style.gap = gap + 'px';
+            g.style.setProperty('--cpf', Math.min(1.7, Math.max(1, best / 125)).toFixed(2));
+        }
+        window.addEventListener('resize', () => { if ($('colorPhotoOverlay').classList.contains('show')) _cpAjustar(); });
         // Toque largo = pasar a elegir varios (o sumar/sacar si ya estás eligiendo)
         function cpDown(el) {
             clearTimeout(_cpLP); _cpLPfired = false;

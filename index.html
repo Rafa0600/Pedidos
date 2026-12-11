@@ -1355,6 +1355,20 @@
         </div>
     </div>
 
+    <!-- PEDIDO VIEJO: ¿agregar al anterior o empezar uno nuevo? -->
+    <div class="modal" id="pvModal" style="z-index:400" onclick="if(event.target===this)pvElegir(null)">
+        <div class="modal-content">
+            <div class="modal-icon">🕘</div>
+            <div class="modal-title">Ya tenías un pedido abierto</div>
+            <div class="modal-text" id="pvTxt"></div>
+            <div style="display:flex;flex-direction:column;gap:8px">
+                <button class="modal-btn confirm" style="padding:13px;font-size:0.95em" onclick="pvElegir('nuevo')">✚ Empezar pedido nuevo</button>
+                <button class="modal-btn cancel" style="padding:13px;font-size:0.95em;color:var(--text)" id="pvSeguir" onclick="pvElegir('seguir')">➕ Agregar al anterior</button>
+                <button class="modal-btn cancel" style="padding:8px;background:none" onclick="pvElegir(null)">Cancelar</button>
+            </div>
+        </div>
+    </div>
+
     <!-- PROMPT NOMBRE PARA TICKET -->
     <div class="modal" id="ticketNameModal">
         <div class="modal-content">
@@ -2737,6 +2751,7 @@
         function saveCart() {
             _rebuildCartCache();  // cache siempre sincronizado
             _snapshotActive();
+            _marcarActividad();
             clearTimeout(_saveTimer);
             _saveTimer = setTimeout(saveSlots, 100);
         }
@@ -2749,6 +2764,7 @@
             if (id === _activeSlotId) return;
             _snapshotActive();
             _applySlot(id);
+            _pvOk = id;   // lo elegiste a mano: no preguntar
             saveSlots();
             ecomStockMap = {};
             const st = $('ecomStockStatus');
@@ -2759,20 +2775,85 @@
             render();
         }
 
-        function createNewSlot() {
-            if (_slots.length >= 8) { toast('Máximo 8 pedidos simultáneos', 'warning'); return; }
+        function createNewSlot(sinFoco) {
+            if (_slots.length >= 8) { toast('Máximo 8 pedidos simultáneos', 'warning'); return false; }
             _snapshotActive();
             const slot = makeSlot('Nuevo pedido');
             _slots.push(slot);
             _applySlot(slot.id);
+            _pvOk = slot.id;
             saveSlots();
             updateBadge();
             renderSlotTabs();
             renderCart();
             render();
             // Focus en nombre del cliente
-            setTimeout(() => { const el = $('clientName'); if (el) { el.focus(); el.select(); } }, 80);
+            if (!sinFoco) setTimeout(() => { const el = $('clientName'); if (el) { el.focus(); el.select(); } }, 80);
             toast('✚ Nuevo pedido', 'success');
+            return true;
+        }
+
+        // ✕✕ Cerrar todas las pestañas de una (queda una vacía)
+        function closeAllSlots() {
+            _snapshotActive();
+            const conCosas = _slots.filter(sl => (sl.cart || []).length);
+            const sinGuardar = conCosas.filter(sl => !_numVale(sl));
+            let txt = 'Se cierran las ' + _slots.length + ' pestañas y queda una vacía.';
+            if (sinGuardar.length) txt += ' ⚠️ ' + (sinGuardar.length === 1 ? '1 tiene artículos y NO está guardada' : sinGuardar.length + ' tienen artículos y NO están guardadas') + ' (' + sinGuardar.map(sl => sl.nombre).join(', ') + '): se pierden.';
+            else if (conCosas.length) txt += ' Los pedidos guardados siguen en 🕘 Últimos pedidos.';
+            showModal('🧹', '¿Cerrar todas las pestañas?', txt, 'Cerrar todas', () => {
+                _slots = [makeSlot('Nuevo pedido')];
+                _applySlot(_slots[0].id);
+                _pvOk = _slots[0].id;
+                saveSlots(); updateBadge(); renderSlotTabs(); renderCart(); render();
+                toast('🧹 Pestañas cerradas', 'success');
+            });
+        }
+
+        // 🕘 Pedido viejo: si la pestaña abierta tiene artículos y hace rato que no se toca
+        // (o recién entrás a la app), antes de sumar algo pregunta: ¿agregar a ese o empezar uno nuevo?
+        const PV_MS = 30 * 60 * 1000;
+        let _pvOk = null, _pvRetry = null;
+        function _firmaCarrito(c) { return (c || []).map(x => x.id + ':' + x.qty).join(','); }
+        function _marcarActividad() {
+            const sl = _slots.find(x => x.id === _activeSlotId);
+            if (!sl) return;
+            const f = _firmaCarrito(state.cart);
+            if (sl.firma !== f) { sl.firma = f; sl.ts = Date.now(); }
+        }
+        function _haceCuanto(ms) {
+            const m = Math.round(ms / 60000);
+            if (m < 60) return 'hace ' + m + ' min';
+            const h = Math.round(m / 60);
+            if (h < 24) return 'hace ' + h + (h === 1 ? ' hora' : ' horas');
+            const d = Math.round(h / 24);
+            return 'hace ' + d + (d === 1 ? ' día' : ' días');
+        }
+        // Devuelve true si mostró la pregunta (la acción se repite sola después de elegir)
+        function _preguntarPedidoViejo(retry) {
+            if (_AUTO_TN || _ctrl) return false;
+            const sl = _slots.find(x => x.id === _activeSlotId);
+            if (!sl || _pvOk === sl.id) return false;
+            const units = (state.cart || []).reduce((a, x) => a + x.qty, 0);
+            if (!units) { _pvOk = sl.id; return false; }
+            const edad = sl.ts ? Date.now() - sl.ts : Infinity;
+            if (edad < PV_MS) { _pvOk = sl.id; return false; }
+            const nom = getSlotNameFromForm() || sl.nombre || 'sin nombre';
+            $('pvTxt').innerHTML = 'La pestaña abierta es de <b style="color:var(--text)">' + _escHtml(nom) + '</b>' +
+                (_numVale(sl) ? ' (pedido #' + sl.num + ')' : '') + ': ' + units + (units === 1 ? ' unidad' : ' unidades') +
+                (sl.ts ? ', ' + _haceCuanto(edad) : '') + '.<br>¿Lo que vas a sumar es para ese pedido o para uno nuevo?';
+            $('pvSeguir').textContent = '➕ Agregar al de ' + nom;
+            _pvRetry = retry;
+            $('pvModal').classList.add('show');
+            return true;
+        }
+        function pvElegir(op) {
+            $('pvModal').classList.remove('show');
+            const r = _pvRetry; _pvRetry = null;
+            if (!op) return;
+            if (op === 'nuevo') { if (!createNewSlot(true)) return; }
+            else _pvOk = _activeSlotId;
+            if (r) r();
         }
 
         function deleteSlot(id, e) {
@@ -2809,6 +2890,7 @@
             });
             html += '<button class="slot-add-btn" onclick="createNewSlot()" title="Nuevo pedido">＋</button>';
             html += '<button class="slot-add-btn" onclick="openPedidosModal()" title="Últimos pedidos">🕘</button>';
+            if (_slots.length > 1) html += '<button class="slot-add-btn" onclick="closeAllSlots()" title="Cerrar todas las pestañas" style="width:auto;padding:0 10px;border-radius:16px;font-size:0.72em;white-space:nowrap">🧹 Cerrar todas</button>';
             el.innerHTML = html;
             // Scroll horizontal solo dentro del contenedor de tabs (no mueve la página)
             const activeTab = document.getElementById('stab_' + _activeSlotId);
@@ -4949,6 +5031,7 @@
             }
             const p = productById(productId);
             if (!p) return;
+            if (_preguntarPedidoViejo(() => articleTapSize(productId))) return;
             
             const currentQty = getCartQty(productId);
             const available = p.stock - currentQty;
@@ -5128,6 +5211,7 @@
             if (!articleSelectedId) return;
             const p = productById(articleSelectedId);
             if (!p) return;
+            if (delta > 0 && _preguntarPedidoViejo(() => articleChangeQty(delta))) return;
             const currentQty = getCartQty(articleSelectedId);
             const newQty = currentQty + delta;
             
@@ -5174,6 +5258,8 @@
             if (!p) return;
             const value = parseInt($('articleManualInput').value);
             if (isNaN(value) || value < 0) { toast('⚠️ Cantidad inválida', 'warning'); return; }
+            const _sid = articleSelectedId;
+            if (value > 0 && _preguntarPedidoViejo(() => { articleSelectedId = _sid; $('articleManualInput').value = value; articleSetManual(); })) return;
             
             const idx = state.cart.findIndex(c => c.id === articleSelectedId);
             if (value === 0) {
@@ -5194,6 +5280,7 @@
         
         function articleSetManualAndClose() {
             const manualVal = $('articleManualInput').value.trim();
+            if (parseInt(manualVal) > 0 && _preguntarPedidoViejo(() => { $('articleManualInput').value = manualVal; articleSetManualAndClose(); })) return;
             if (manualVal !== '') {
                 articleSetManual();
             }
@@ -6038,6 +6125,7 @@
             const products = state.filtered;
             const prods = products.filter(p => (p.color || 'Sin color') === color);
             if (!prods.length) return;
+            if (_preguntarPedidoViejo(() => addCurvaColor(color))) return;
             _doCurva(prods);
         }
 
@@ -6125,6 +6213,7 @@
         
         function listAddToCart(id, noStock, e) {
             e.stopPropagation();
+            if (_preguntarPedidoViejo(() => listAddToCart(id, noStock, { stopPropagation() {} }))) return;
             const p = addToCart(id, noStock, (p) => {
                 toast('✓ Agregado  ' + (p.color || '') + ' T:' + (p.talle || ''), 'success');
             });

@@ -6663,6 +6663,7 @@
             try { localStorage.setItem('mikra_pdf_opts', JSON.stringify(_po)); } catch (e) {}
             $('presOptsModal').classList.remove('show');
             if (!state.cart.length || !validateForm()) return;
+            if (_pdfEnCelu()) { _pdfCartel('armando'); savePedidoCloud(false).catch(() => {}).then(() => downloadPDF(_po)); return; }
             const win = window.open('', '_blank');
             if (!win) { toast('⚠️ El navegador bloqueó la ventana del PDF', 'error'); return; }
             try { win.document.write('<p style="font-family:sans-serif;padding:30px;color:#555">Armando el PDF…</p>'); } catch (e) {}
@@ -6730,7 +6731,7 @@
 
         // PDF prolijo (A4): pedido o presupuesto. opts = opciones del presupuesto (IVA, descuento/recargo) o null
         function downloadPDF(opts, winYa) {
-            if (!state.cart.length || !validateForm()) { if (winYa) winYa.close(); return; }
+            if (!state.cart.length || !validateForm()) { if (winYa) winYa.close(); _pdfCartel(); return; }
             const esPres = state.orderType === 'presupuesto';
             const esDev = state.orderType === 'devolucion';
             const sl = _activeSlot();
@@ -6840,11 +6841,117 @@
             h += '<div class="foot">' + (esPres ? 'Precios sujetos a disponibilidad de stock. ' : '') + 'Gracias por elegir Mikra.</div>';
             h += '</body></html>';
 
+            // 📱 Celular: arma el PDF de verdad y lo comparte directo (WhatsApp), sin descargar primero
+            if (!winYa && _pdfEnCelu()) { _pdfCompartible(h, tituloDoc); return; }
             const win = winYa || window.open('', '_blank');
             if (!win) { toast('⚠️ El navegador bloqueó la ventana del PDF', 'error'); return; }
             if (winYa) win.document.open();
             win.document.write(h); win.document.close();
             setTimeout(() => win.print(), 300);
+        }
+
+        // ── PDF para compartir desde el celular ─────────────────────────────
+        // Antes abría una ventana de "imprimir / guardar como PDF": había que descargarlo y después
+        // compartirlo. Ahora se dibuja el mismo PDF (A4) adentro de la app y sale un botón
+        // "📤 Compartir" que abre el menú del celular (WhatsApp, etc.) con el archivo ya adjunto.
+        function _pdfEnCelu() { return !matchMedia('(pointer: fine)').matches; }
+        let _pdfLibs = null, _pdfListo = null;
+        function _cargarJs(src) {
+            return new Promise((ok, mal) => { const sc = document.createElement('script'); sc.src = src; sc.onload = ok; sc.onerror = () => mal(new Error('sin internet')); document.head.appendChild(sc); });
+        }
+        function _pdfCargarLibs() {
+            if (window.html2canvas && window.jspdf) return Promise.resolve();
+            if (!_pdfLibs) _pdfLibs = Promise.all([
+                _cargarJs('https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js'),
+                _cargarJs('https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js')
+            ]).catch(e => { _pdfLibs = null; throw e; });
+            return _pdfLibs;
+        }
+        function _pdfCartel(modo, info) {
+            let ov = $('pdfShareOv');
+            if (!ov) {
+                ov = document.createElement('div'); ov.id = 'pdfShareOv'; ov.className = 'modal'; ov.style.zIndex = 450;
+                ov.innerHTML = '<div class="modal-content"><div class="modal-icon" id="pdfShIc">📄</div><div class="modal-title" id="pdfShT"></div>' +
+                    '<div class="modal-text" id="pdfShTx"></div><div id="pdfShBtns" style="display:flex;flex-direction:column;gap:8px"></div></div>';
+                document.body.appendChild(ov);
+            }
+            const b = $('pdfShBtns');
+            if (modo === 'armando') {
+                $('pdfShIc').textContent = '⏳'; $('pdfShT').textContent = 'Armando el PDF…'; $('pdfShTx').textContent = 'Un segundo.'; b.innerHTML = '';
+            } else if (modo === 'listo') {
+                $('pdfShIc').textContent = '📄'; $('pdfShT').textContent = 'PDF listo';
+                $('pdfShTx').textContent = info.file.name + ' · ' + Math.max(1, Math.round(info.file.size / 1024)) + ' KB';
+                b.innerHTML = '<button class="modal-btn confirm" style="padding:14px;font-size:1em;background:#25d366;color:#05301f;font-weight:800" onclick="pdfCompartir()">📤 Compartir (WhatsApp…)</button>' +
+                    '<button class="modal-btn cancel" style="padding:11px;color:var(--text)" onclick="pdfDescargar()">⬇️ Descargar</button>' +
+                    '<button class="modal-btn cancel" style="padding:8px;background:none" onclick="_pdfCartel()">Cerrar</button>';
+            } else { ov.classList.remove('show'); return; }
+            ov.classList.add('show');
+        }
+        async function _pdfCompartible(html, titulo) {
+            _pdfCartel('armando');
+            let ifr;
+            try {
+                await _pdfCargarLibs();
+                // Se dibuja con el ancho útil de una hoja A4 (210 mm − 14 mm de margen por lado)
+                const ANCHO = 688, MM = ANCHO / 182, ALTO_PAG = Math.floor(269 * MM);
+                ifr = document.createElement('iframe');
+                ifr.style.cssText = 'position:fixed;left:-10000px;top:0;width:' + ANCHO + 'px;height:1200px;border:0;visibility:hidden';
+                document.body.appendChild(ifr);
+                const d = ifr.contentDocument; d.open(); d.write(html); d.close();
+                await new Promise(r => setTimeout(r, 250));
+                const body = d.body; body.style.width = ANCHO + 'px'; body.style.background = '#fff';
+                const H = Math.ceil(body.scrollHeight);
+                ifr.style.height = H + 'px';
+                // dónde se puede cortar la hoja sin partir una fila
+                const cortes = new Set([H]);
+                d.querySelectorAll('tr, body > *, body > * > *').forEach(el => { const r = el.getBoundingClientRect(); cortes.add(Math.round(r.bottom)); });
+                const lista = [...cortes].filter(y => y > 0 && y <= H).sort((a, b) => a - b);
+                const ESC = 2;
+                const canvas = await window.html2canvas(body, { scale: ESC, backgroundColor: '#ffffff', width: ANCHO, windowWidth: ANCHO, height: H, windowHeight: H, logging: false });
+                const { jsPDF } = window.jspdf;
+                const pdf = new jsPDF({ unit: 'mm', format: 'a4', compress: true });
+                let y0 = 0, pag = 0;
+                while (y0 < H - 2) {
+                    let y1 = H;
+                    if (H - y0 > ALTO_PAG) {
+                        const ok = lista.filter(y => y > y0 + 150 && y <= y0 + ALTO_PAG);
+                        y1 = ok.length ? ok[ok.length - 1] : y0 + ALTO_PAG;
+                    }
+                    const c = document.createElement('canvas');
+                    c.width = canvas.width; c.height = Math.round((y1 - y0) * ESC);
+                    const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+                    cx.drawImage(canvas, 0, Math.round(y0 * ESC), c.width, c.height, 0, 0, c.width, c.height);
+                    if (pag) pdf.addPage();
+                    pdf.addImage(c.toDataURL('image/jpeg', 0.9), 'JPEG', 14, 14, 182, (y1 - y0) / MM);
+                    y0 = y1; pag++;
+                }
+                const nombre = (titulo || 'Mikra').trim() + '.pdf';
+                const file = new File([pdf.output('blob')], nombre, { type: 'application/pdf' });
+                _pdfListo = { file, html };
+                _pdfCartel('listo', _pdfListo);
+            } catch (e) {
+                console.error(e);
+                _pdfCartel();
+                toast('⚠️ No se pudo armar el PDF para compartir (' + (e.message || e) + '): se abre para imprimir/guardar', 'warning');
+                const w = window.open('', '_blank');
+                if (w) { w.document.write(html); w.document.close(); setTimeout(() => w.print(), 300); }
+            } finally { if (ifr) ifr.remove(); }
+        }
+        async function pdfCompartir() {
+            if (!_pdfListo) return;
+            const f = _pdfListo.file;
+            if (navigator.canShare && navigator.canShare({ files: [f] })) {
+                try { await navigator.share({ files: [f] }); _pdfCartel(); toast('✓ Compartido', 'success'); }
+                catch (e) { if (!e || e.name !== 'AbortError') toast('⚠️ No se pudo compartir: ' + (e && e.message || e), 'error'); }
+            } else {
+                toast('Este celular no deja compartir archivos: lo descargo', 'warning');
+                pdfDescargar();
+            }
+        }
+        function pdfDescargar() {
+            if (!_pdfListo) return;
+            downloadBlobFile(_pdfListo.file, _pdfListo.file.name);
+            toast('📥 PDF descargado', 'success');
         }
 
         function downloadTicket() {
@@ -7227,7 +7334,8 @@
                     text: 'Ticket de preparacion'
                 }).then(function() {
                     toast('✓ Compartido', 'success');
-                }).catch(function() {
+                }).catch(function(e) {
+                    if (e && e.name === 'AbortError') return;   // cerraste el menú de compartir
                     downloadBlobFile(blob, fileName);
                 });
             } else {

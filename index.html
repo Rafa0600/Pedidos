@@ -1270,9 +1270,18 @@
         /* ===== SLOT TABS ===== */
         .nav-btn.idle { opacity: 0.32; filter: grayscale(1); }
         .slot-tabs {
-            display: flex; gap: 5px; overflow-x: auto; padding: 6px 0 6px;
-            -webkit-overflow-scrolling: touch; scrollbar-width: none; margin-bottom: 4px;
+            display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 6px; align-items: center; margin-bottom: 4px;
         }
+        /* botones de las pestañas: siempre a la vista (antes quedaban escondidos al deslizar) */
+        .slot-act {
+            flex-shrink: 0; height: 32px; padding: 0 11px; border-radius: 16px;
+            background: transparent; border: 1.5px dashed var(--border); color: var(--text-secondary);
+            font-size: 0.74em; font-weight: 800; cursor: pointer; white-space: nowrap;
+            display: flex; align-items: center; gap: 4px; -webkit-tap-highlight-color: transparent;
+        }
+        .slot-act:hover { border-color: var(--primary); color: var(--primary); }
+        .slot-act.nuevo { border-style: solid; border-color: var(--primary); color: var(--primary); }
+        .slot-act.limpiar { margin-left: auto; }
         .slot-tabs::-webkit-scrollbar { display: none; }
         .slot-tab {
             display: flex; align-items: center; gap: 5px; flex-shrink: 0;
@@ -1281,7 +1290,7 @@
             font-size: 0.78em; font-weight: 700; cursor: pointer; color: var(--text-secondary);
             -webkit-tap-highlight-color: transparent;
             transition: background 0.12s, border-color 0.12s, color 0.12s;
-            max-width: 160px;
+            max-width: 175px; min-height: 32px;
         }
         .slot-tab.active { background: var(--primary); border-color: var(--primary); color: white; }
         .slot-tab:not(.active):hover { border-color: var(--primary); color: var(--primary); }
@@ -1289,7 +1298,7 @@
             overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100px;
         }
         .slot-tab-x {
-            font-size: 0.9em; opacity: 0.55; padding: 0; margin-left: 1px; flex-shrink: 0;
+            font-size: 1em; opacity: 0.6; padding: 2px 2px 2px 4px; margin-left: 1px; flex-shrink: 0;
             background: none; border: none; color: inherit; cursor: pointer; line-height: 1;
             -webkit-tap-highlight-color: transparent;
         }
@@ -2858,10 +2867,18 @@
 
         function deleteSlot(id, e) {
             if (e) { e.stopPropagation(); e.preventDefault(); }
-            if (_slots.length <= 1) { toast('No podés cerrar el único pedido', 'warning'); return; }
             const idx = _slots.findIndex(s => s.id === id);
             if (idx < 0) return;
+            if (id === _activeSlotId) _snapshotActive();
             const slotName = _slots[idx].nombre;
+            if (_slots.length <= 1) {
+                // era el único: se cierra y queda uno nuevo vacío
+                _slots = [makeSlot('Nuevo pedido')];
+                _applySlot(_slots[0].id); _pvOk = _slots[0].id;
+                saveSlots(); updateBadge(); renderSlotTabs(); renderCart(); render();
+                toast('✕ ' + slotName + ' cerrado · ✚ pedido nuevo', 'success');
+                return;
+            }
             _slots.splice(idx, 1);
             if (_activeSlotId === id) {
                 const next = _slots[Math.min(idx, _slots.length - 1)];
@@ -2885,12 +2902,14 @@
                 html += '<div class="slot-tab' + (isActive ? ' active' : '') + '" id="stab_' + slot.id + '" onclick="switchSlot(\'' + slot.id + '\')">';
                 html += '<span class="slot-tab-name">' + (_numVale(slot) ? '<b>#' + slot.num + '</b> ' : '') + _escHtml(slot.nombre) + '</span>';
                 if (units > 0) html += '<span class="slot-count-badge">' + units + '</span>';
-                if (_slots.length > 1) html += '<button class="slot-tab-x" onclick="deleteSlot(\'' + slot.id + '\',event)" title="Cerrar">✕</button>';
+                // ✕ en todas; si es la única, solo cuando ya tiene algo (nombre o artículos)
+                const tieneAlgo = units > 0 || (isActive ? !!getSlotNameFromForm() : (slot.nombre && slot.nombre !== 'Nuevo pedido'));
+                if (_slots.length > 1 || tieneAlgo) html += '<button class="slot-tab-x" onclick="deleteSlot(\'' + slot.id + '\',event)" title="Cerrar este pedido">✕</button>';
                 html += '</div>';
             });
-            html += '<button class="slot-add-btn" onclick="createNewSlot()" title="Nuevo pedido">＋</button>';
-            html += '<button class="slot-add-btn" onclick="openPedidosModal()" title="Últimos pedidos">🕘</button>';
-            if (_slots.length > 1) html += '<button class="slot-add-btn" onclick="closeAllSlots()" title="Cerrar todas las pestañas" style="width:auto;padding:0 10px;border-radius:16px;font-size:0.72em;white-space:nowrap">🧹 Cerrar todas</button>';
+            html += '<button class="slot-act nuevo" onclick="createNewSlot()" title="Nuevo pedido">＋ Nuevo</button>';
+            html += '<button class="slot-act" onclick="openPedidosModal()" title="Últimos pedidos">🕘 Últimos</button>';
+            if (_slots.length > 1) html += '<button class="slot-act limpiar" onclick="closeAllSlots()" title="Cerrar todas las pestañas">🧹 Cerrar todas</button>';
             el.innerHTML = html;
             // Scroll horizontal solo dentro del contenedor de tabs (no mueve la página)
             const activeTab = document.getElementById('stab_' + _activeSlotId);
@@ -2976,8 +2995,12 @@
             if ($('cartItemLbl')) $('cartItemLbl').textContent = state.cart.length === 1 ? 'artículo' : 'artículos';
         }
         
+        let _nomTenia = null;
         function syncClientName(val) {
             if ($('clientNamePres')) $('clientNamePres').value = val;
+            // única pestaña: que aparezca/desaparezca la ✕ apenas tiene nombre
+            const tiene = !!String(val || '').trim();
+            if (tiene !== _nomTenia) { _nomTenia = tiene; if (_slots.length === 1) renderSlotTabs(); }
         }
         function toggleOrderDetails() {
             const body = $('orderDetailsBody');

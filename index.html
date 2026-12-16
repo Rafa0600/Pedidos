@@ -467,6 +467,8 @@
             box-shadow: 0 0 0 2px rgba(79,172,254,0.3);
         }
         .article-size-cell.zero { opacity: 0.5; }
+        .article-size-cell.zero:has(.asc-camino) { opacity: 1; border-style: dashed; }   /* sin stock pero viene: el 🚚 bien visible */
+        .article-size-cell.zero:has(.asc-camino) > :not(.asc-camino) { opacity: 0.5; }
         .article-size-cell.zero .asc-stock { text-decoration: line-through; color: var(--danger); }
         .article-size-cell.curva-btn-cell {
             border-color: #a78bfa; background: rgba(167,139,250,0.12);
@@ -495,6 +497,8 @@
             border-radius: 9px; display: flex; align-items: center; justify-content: center;
             padding: 0 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
         }
+        .asc-camino { font-size: 0.56em; font-weight: 800; margin: 3px auto 0; line-height: 1; padding: 1px 3px; border-radius: 4px; background: rgba(251,191,36,0.14); color: #fbbf24; width: fit-content; white-space: nowrap; }
+        .cp-camino { color: #fbbf24; font-weight: 800; }
         .asc-sku { font-size: 0.52em; color: var(--text-secondary); margin-top: 2px; line-height: 1.1; word-break: break-all; }
         .article-compact-list { background: var(--bg-card); border-radius: 10px; overflow: hidden; margin-top: 4px; }
         .article-single-talle-header { font-size: 0.78em; color: var(--text-secondary); padding: 7px 12px 4px; text-transform: uppercase; letter-spacing: 0.4px; }
@@ -1500,6 +1504,10 @@
             <div class="setting-row">
                 <span class="setting-label">Mostrar ubicación</span>
                 <div class="setting-toggle" id="toggleUbic" onclick="toggleSetting('showUbic')"></div>
+            </div>
+            <div class="setting-row">
+                <span class="setting-label">🚚 Mostrar en camino<br><span id="caminoInfo" style="font-size:0.75em;font-weight:500;color:var(--text-secondary)">lo que está en el taller, abajo del stock</span></span>
+                <div class="setting-toggle" id="toggleCamino" onclick="toggleSetting('showCamino')"></div>
             </div>
             <div class="setting-row" style="flex-direction:column;align-items:stretch;gap:8px;">
                 <button onclick="closeSettings();abrirMovimientos()" style="padding:11px;border:1px solid var(--border);border-radius:8px;background:var(--bg-input);color:var(--text);font-weight:700;font-size:0.88em;cursor:pointer;">🕘 Últimos movimientos en Ecom (revertir)</button>
@@ -2574,7 +2582,43 @@
         const settings = {
             showSku: JSON.parse(localStorage.getItem('mikra_ord_showSku') ?? 'false'),
             showUbic: JSON.parse(localStorage.getItem('mikra_ord_showUbic') ?? 'false'),
+            showCamino: JSON.parse(localStorage.getItem('mikra_ord_showCamino') ?? 'false'),
         };
+
+        // ── 🚚 EN CAMINO: cortes en el taller (hoja "ingresos" sin "Llego"), los mismos que muestra
+        // el Historial de ventas. Se suman por SKU y salen chiquitos abajo del stock de cada talle.
+        // Un corte sin "Llego" de más de 60 días no se cuenta (seguro llegó y faltó anotarlo).
+        const CAMINO_URL = 'https://ventas-analisis.rafaelassir.workers.dev/encamino';
+        const CAMINO_DIAS = 60, CAMINO_REFRESCO = 30 * 60 * 1000;
+        let _camino = {}, _caminoAt = 0, _caminoCargando = null;
+        try { const c = JSON.parse(localStorage.getItem('mikra_camino') || 'null'); if (c && c.m) { _camino = c.m; _caminoAt = c.at || 0; } } catch (e) {}
+        function cargarCamino(forzar) {
+            if (!settings.showCamino) return Promise.resolve();
+            if (!forzar && Date.now() - _caminoAt < CAMINO_REFRESCO) return Promise.resolve();
+            if (_caminoCargando) return _caminoCargando;
+            _caminoCargando = fetch(CAMINO_URL).then(r => r.json()).then(d => {
+                const lim = new Date(Date.now() - CAMINO_DIAS * 864e5);
+                const limTxt = lim.getFullYear() + '-' + String(lim.getMonth() + 1).padStart(2, '0') + '-' + String(lim.getDate()).padStart(2, '0');
+                const m = {};
+                (d.rows || []).forEach(r => { if ((r.fecha || '') >= limTxt && +r.u > 0) m[String(r.sku)] = (m[String(r.sku)] || 0) + (+r.u); });
+                _camino = m; _caminoAt = Date.now();
+                try { localStorage.setItem('mikra_camino', JSON.stringify({ m, at: _caminoAt })); } catch (e) {}
+                _caminoPintarInfo();
+                render();
+            }).catch(e => console.warn('en camino:', e)).finally(() => { _caminoCargando = null; });
+            return _caminoCargando;
+        }
+        function caminoDe(p) { return settings.showCamino && p ? (_camino[String(p.codigo)] || 0) : 0; }
+        function caminoHtml(p) { const n = caminoDe(p); return n ? '<div class="asc-camino" title="En camino (en el taller)">🚚' + n + '</div>' : ''; }
+        function _caminoPintarInfo() {
+            const el = document.getElementById('caminoInfo'); if (!el) return;
+            const tot = Object.values(_camino).reduce((a, b) => a + b, 0);
+            el.textContent = settings.showCamino && _caminoAt
+                ? tot.toLocaleString('es-AR') + ' u en camino · actualizado ' + new Date(_caminoAt).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })
+                : 'lo que está en el taller, abajo del stock';
+        }
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') cargarCamino(); });
+        setTimeout(() => cargarCamino(), 1500);
         
         const state = {
             filtered: [], search: '', searchExact: false, stock: 'all',
@@ -2626,11 +2670,14 @@
         function updateSettingsUI() {
             $('toggleSku').classList.toggle('on', settings.showSku);
             $('toggleUbic').classList.toggle('on', settings.showUbic);
+            $('toggleCamino').classList.toggle('on', settings.showCamino);
+            _caminoPintarInfo();
             _ctrlPaintSettings();
         }
         function toggleSetting(key) {
             settings[key] = !settings[key];
             localStorage.setItem('mikra_ord_' + key, JSON.stringify(settings[key]));
+            if (key === 'showCamino' && settings[key]) cargarCamino(true);
             updateSettingsUI();
             applySettingsToUI();
             render();
@@ -4078,9 +4125,10 @@
                 // Color
                 if (p.color) {
                     let cm = colorMap.get(p.color);
-                    if (!cm) { cm = { stock: 0, cart: 0, imgUrl: '' }; colorMap.set(p.color, cm); }
+                    if (!cm) { cm = { stock: 0, cart: 0, imgUrl: '', camino: 0 }; colorMap.set(p.color, cm); }
                     if (!state.size || p.talle === state.size) {
                         cm.stock += p.stock || 0;
+                        cm.camino += caminoDe(p);
                         cm.cart  += _cartQtyCache.get(p.id) || 0;
                     }
                     if (!cm.imgUrl) cm.imgUrl = getProductImageFull(p.codigo, p) || '';
@@ -4095,7 +4143,7 @@
 
             // Rebuild colorStockMap (usado en openColorPhotoOverlay)
             colorStockMap = {};
-            colorMap.forEach((v, k) => { colorStockMap[k] = { stock: v.stock, avail: v.stock - v.cart, cart: v.cart, imgUrl: v.imgUrl }; });
+            colorMap.forEach((v, k) => { colorStockMap[k] = { stock: v.stock, avail: v.stock - v.cart, cart: v.cart, imgUrl: v.imgUrl, camino: v.camino }; });
 
             const colors = [...colorMap.keys()].sort();
             const sizes  = [...sizeMap.keys()].sort((a, b) => {
@@ -4159,7 +4207,7 @@
                     html += '<div class="cp-placeholder">📦</div>';
                 }
                 html += '<div class="cp-name">' + c + '</div>';
-                html += '<div class="cp-stock">' + (isZero ? 'Sin stock' : cm.avail + ' en stock') + '</div>';
+                html += '<div class="cp-stock">' + (isZero ? 'Sin stock' : cm.avail + ' en stock') + (cm.camino ? ' · <span class="cp-camino">🚚 ' + cm.camino + '</span>' : '') + '</div>';
                 html += '</div>';
             });
             
@@ -4817,6 +4865,7 @@
                             (inCart && !_ctrl ? '<span class="asc-cart-badge">' + cartQty + '</span>' : '') +
                             '<div class="asc-size">' + state.size + '</div>' +
                             '<div class="asc-stock ' + stockClass + '">' + available + '</div>' +
+                            caminoHtml(p) +
                             ecHtml +
                             (settings.showSku ? '<div class="asc-sku">' + p.codigo + '</div>' : '') +
                         '</div>' +
@@ -4837,7 +4886,8 @@
                     html += '<div class="article-color-sticky' + (_ctrl ? ' ctrl-tap' : '') + (colorIsZero ? '" style="opacity:0.5;border-bottom-color:var(--danger)"' : '"') +
                         (_ctrl ? ' onclick="ctrlColor(\'' + color.replace(/'/g, "\\'") + '\')"' : '') + '>🎨 ' + color +
                         (colorIsZero ? ' <span style="color:var(--danger);font-size:0.75em">✗</span>' : '') +
-                        '<span class="color-stock-badge">' + colorAvail + '/' + colorStock + (colorCart ? ' 🛒' + colorCart : '') + '</span></div>';
+                        '<span class="color-stock-badge">' + colorAvail + '/' + colorStock + (colorCart ? ' 🛒' + colorCart : '') +
+                        (settings.showCamino ? (n => n ? ' <span class="cp-camino">🚚' + n + '</span>' : '')(prods.reduce((a, p) => a + caminoDe(p), 0)) : '') + '</span></div>';
 
                     if (colorImgUrl) {
                         html += '<img class="article-color-img" src="' + colorImgUrl + '" onclick="showImgModal(\'' + prods[0].codigo + '\')" onerror="this.remove()">';
@@ -4875,6 +4925,7 @@
                             (inCart && !_ctrl ? '<span class="asc-cart-badge">' + cartQty + '</span>' : '') +
                             '<div class="asc-size">' + talle + '</div>' +
                             '<div class="asc-stock ' + stockClass + '">' + available + '</div>' +
+                            caminoHtml(p) +
                             ecHtml +
                             (settings.showSku ? '<div class="asc-sku">' + p.codigo + '</div>' : '') +
                             '</div>';

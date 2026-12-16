@@ -497,8 +497,8 @@
             border-radius: 9px; display: flex; align-items: center; justify-content: center;
             padding: 0 4px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);
         }
-        .asc-camino { font-size: 0.56em; font-weight: 800; margin: 3px auto 0; line-height: 1; padding: 1px 3px; border-radius: 4px; background: rgba(251,191,36,0.14); color: #fbbf24; width: fit-content; white-space: nowrap; }
-        .cp-camino { color: #fbbf24; font-weight: 800; }
+        .asc-camino { font-size: 0.8em; font-weight: 900; margin: 4px auto 0; line-height: 1.15; padding: 1px 5px; border-radius: 6px; background: #f97316; color: #fff; width: fit-content; white-space: nowrap; letter-spacing: 0.2px; -webkit-font-smoothing: antialiased; }
+        .cp-camino { color: #fb923c; font-weight: 900; }
         .asc-sku { font-size: 0.52em; color: var(--text-secondary); margin-top: 2px; line-height: 1.1; word-break: break-all; }
         .article-compact-list { background: var(--bg-card); border-radius: 10px; overflow: hidden; margin-top: 4px; }
         .article-single-talle-header { font-size: 0.78em; color: var(--text-secondary); padding: 7px 12px 4px; text-transform: uppercase; letter-spacing: 0.4px; }
@@ -2609,7 +2609,7 @@
             return _caminoCargando;
         }
         function caminoDe(p) { return settings.showCamino && p ? (_camino[String(p.codigo)] || 0) : 0; }
-        function caminoHtml(p) { const n = caminoDe(p); return n ? '<div class="asc-camino" title="En camino (en el taller)">🚚' + n + '</div>' : ''; }
+        function caminoHtml(p) { const n = caminoDe(p); return n ? '<div class="asc-camino" title="En camino (en el taller)">+' + n + '</div>' : ''; }
         function _caminoPintarInfo() {
             const el = document.getElementById('caminoInfo'); if (!el) return;
             const tot = Object.values(_camino).reduce((a, b) => a + b, 0);
@@ -4207,7 +4207,7 @@
                     html += '<div class="cp-placeholder">📦</div>';
                 }
                 html += '<div class="cp-name">' + c + '</div>';
-                html += '<div class="cp-stock">' + (isZero ? 'Sin stock' : cm.avail + ' en stock') + (cm.camino ? ' · <span class="cp-camino">🚚 ' + cm.camino + '</span>' : '') + '</div>';
+                html += '<div class="cp-stock">' + (isZero ? 'Sin stock' : cm.avail + ' en stock') + (cm.camino ? ' · <span class="cp-camino">+' + cm.camino + ' en camino</span>' : '') + '</div>';
                 html += '</div>';
             });
             
@@ -4887,7 +4887,7 @@
                         (_ctrl ? ' onclick="ctrlColor(\'' + color.replace(/'/g, "\\'") + '\')"' : '') + '>🎨 ' + color +
                         (colorIsZero ? ' <span style="color:var(--danger);font-size:0.75em">✗</span>' : '') +
                         '<span class="color-stock-badge">' + colorAvail + '/' + colorStock + (colorCart ? ' 🛒' + colorCart : '') +
-                        (settings.showCamino ? (n => n ? ' <span class="cp-camino">🚚' + n + '</span>' : '')(prods.reduce((a, p) => a + caminoDe(p), 0)) : '') + '</span></div>';
+                        (settings.showCamino ? (n => n ? ' <span class="cp-camino">+' + n + '</span>' : '')(prods.reduce((a, p) => a + caminoDe(p), 0)) : '') + '</span></div>';
 
                     if (colorImgUrl) {
                         html += '<img class="article-color-img" src="' + colorImgUrl + '" onclick="showImgModal(\'' + prods[0].codigo + '\')" onerror="this.remove()">';

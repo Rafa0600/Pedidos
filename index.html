@@ -8701,12 +8701,18 @@
 
                 setOrderType('pedido');
                 const delivery = shippingLabel && shippingLabel !== 'Retira' ? 'envio' : 'deposito';
+                // Falta pagar: el monto es el TOTAL de Tienda Nube ("52.191,00" → "52.191") y queda FIJO
+                // (montoManual: si no, el recálculo de precios lo borraba → "Faltan datos" en el ⚡ Todo)
+                const pend = paymentStatus === 'pendiente';
+                const montoTN = pend ? String(paymentTotal || '').replace(/,\d{1,2}$/, '').replace(/[^\d.]/g, '') : '';
                 restoreFormData({
                     clientName: [orderNumber, shippingLabel, customerName].filter(Boolean).join(' - '),
                     canal: 'tn',
                     delivery,
-                    payment: paymentStatus === 'pendiente' ? 'pendiente' : 'abonado',
-                    paymentAmount: paymentStatus === 'pendiente' ? paymentTotal : '',
+                    payment: pend ? 'pendiente' : 'abonado',
+                    paymentAmount: montoTN,
+                    montoManual: !!montoTN,
+                    nota: pend ? 'PAGA EN EFECTIVO' + (delivery === 'deposito' ? ' AL RETIRAR' : '') + (montoTN ? ': $' + montoTN : '') : '',
                 });
 
                 saveCart();
